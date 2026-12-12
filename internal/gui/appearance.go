@@ -75,7 +75,7 @@ func lookCSS(s settings.Settings) string {
 	var b strings.Builder
 	if c, ok := parseHex(s.Accent); ok {
 		light := accentVars(c, false) + ";" + tintVars(c, lightSurfaces, false)
-		dark := accentVars(c, true) + ";" + tintVars(c, darkSurfaces, true) + ";" + popVar(c)
+		dark := accentVars(c, true) + ";" + tintVars(c, darkSurfaces, true) + ";--seg-track:" + darkSegTrack + ";" + popVar(c)
 		fmt.Fprintf(&b, "html:not(.omarchy):root{%s}\n", light)
 		fmt.Fprintf(&b, "@media (prefers-color-scheme: dark){html:not(.omarchy):root:not([data-theme=\"light\"]){%s}}\n", dark)
 		fmt.Fprintf(&b, "html:not(.omarchy):root[data-theme=\"dark\"]{%s}\n", dark)
@@ -295,6 +295,9 @@ type surface struct {
 	name string
 	base rgb
 }
+
+// The accent's light track otherwise overrides app.css in dark mode (#9930).
+const darkSegTrack = "rgba(255, 255, 255, .035)"
 
 // The themes' grounds (app.css :root and its dark blocks, and body.panel's
 // own in each theme). The light theme's cards stay white, as on a Mac.

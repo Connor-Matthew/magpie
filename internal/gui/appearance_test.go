@@ -310,6 +310,20 @@ func TestAccentTintsGrounds(t *testing.T) {
 	}
 }
 
+func TestAccentDarkKeepsSegTrack(t *testing.T) {
+	css := lookCSS(settings.Settings{Accent: "#7c3aed"})
+	for _, selector := range []string{
+		`html:not(.omarchy):root[data-theme="dark"]`,
+		`html:not(.omarchy):root:not([data-theme="light"])`,
+	} {
+		_, rest, found := strings.Cut(css, selector+"{")
+		rule, _, _ := strings.Cut(rest, "}")
+		if !found || !strings.Contains(rule, "--seg-track:rgba(255, 255, 255, .035)") {
+			t.Errorf("%s leaves the Sessions tabs on the light track: %s", selector, rule)
+		}
+	}
+}
+
 // The grounds tinted are app.css's own, so a theme changed there is
 // changed here too.
 func TestTintBasesAreAppCSS(t *testing.T) {
