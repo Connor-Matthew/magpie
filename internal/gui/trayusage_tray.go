@@ -81,6 +81,11 @@ func (h *host) watchTrayUsage() {
 			if w := trayEgressTip(lang, trayEgress()); w != "" {
 				tip = w + "\n" + tip
 			}
+			// Windows' notification area holds 127 UTF-16 units in the
+			// tooltip and cuts the rest where it stands (#9938)
+			if runtime.GOOS == "windows" {
+				tip = trayTipWindows(tip)
+			}
 			// Windows' tray shows no text: the first card's figure is its
 			// icon instead (traynumber.go), drawn for the taskbar's size and
 			// colour
