@@ -33,6 +33,8 @@ const cases = {
   "comments left open": "<!--".repeat(24990),
   "scripts left open": "<script>".repeat(12000),
   "badges left open": "[![".repeat(33000),
+  // Repeated textContent reads and adjacent text appends both scale poorly.
+  "50K-line paragraph": "a\n".repeat(50000),
 };
 
 for (const [name, launcher] of Object.entries(engines)) {
@@ -73,6 +75,13 @@ for (const [name, launcher] of Object.entries(engines)) {
         window.pluginMarkdown("|a|\n  |---|\n|1|").innerHTML,
         window.pluginMarkdown("keep <Button> as written", { literal: true }).innerHTML,
         window.pluginMarkdown("İİ<script>x</script>yz").innerHTML,
+        window.pluginMarkdown("one **b** two\nthree `c` four\nfive").innerHTML,
+        window.pluginMarkdown("one **b** two\nthree `c` four\nfive", { literal: true }).innerHTML,
+        window.pluginMarkdown("<div>\nb").innerHTML,
+        window.pluginMarkdown("a\n<div>\nb").innerHTML,
+        window.pluginMarkdown("` `").innerHTML,
+        (() => { const p = window.pluginMarkdown("a\nb\nc").firstChild; return [p.childNodes.length, p.textContent]; })(),
+        window.pluginMarkdown("# H\n\na **b**\nc\n\n- one\n- two\n\n> q").innerHTML,
       ]);
       assert.equal(html[0], '<h3 data-slug="a">A</h3><p><strong>b</strong> <a href="https://d">c</a>  f</p>');
       assert.equal(html[1], "<p>gh</p>");
@@ -80,6 +89,18 @@ for (const [name, launcher] of Object.entries(engines)) {
       assert.equal(html[3], "<p>keep &lt;Button&gt; as written</p>");
       // a letter whose lower case is longer doesn't move what is cut
       assert.equal(html[4], "<p>İİyz</p>");
+      // Literal mode preserves line breaks alongside inline elements.
+      assert.equal(html[5], "<p>one <strong>b</strong> two three <code>c</code> four five</p>");
+      assert.equal(html[6], "<p>one <strong>b</strong> two<br>three <code>c</code> four<br>five</p>");
+      // a line that draws nothing leaves no paragraph behind, and one after
+      // content leaves only its separator
+      assert.equal(html[7], "<p>b</p>");
+      assert.equal(html[8], "<p>a  b</p>");
+      assert.equal(html[9], "");
+      // one text node for a paragraph of plain lines
+      assert.deepEqual(html[10], [1, "a b c"]);
+      // the blocks around a paragraph are still drawn
+      assert.equal(html[11], '<h3 data-slug="h">H</h3><p>a <strong>b</strong> c</p><ul><li>one</li><li>two</li></ul><blockquote>q</blockquote>');
     } finally {
       await browser.close();
     }

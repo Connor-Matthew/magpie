@@ -52,7 +52,23 @@ window.pluginMarkdown = function markdown(src, { literal = false } = {}) {
   // emoji gone, spaces as dashes ("💡 Philosophy" is "-philosophy")
   const slug = (s) => s.trim().toLowerCase().replace(/[^\p{L}\p{N}\s_-]/gu, "").replace(/\s/g, "-");
   let i = 0, list = null, para = null;
-  const flush = () => { list = null; para = null; };
+  // WebKit gets slower with each adjacent text node. Parse lines separately
+  // so markup cannot span lines, but append each run of plain text once.
+  let pending = "";
+  const flushText = () => {
+    if (pending) para.append(pending);
+    pending = "";
+  };
+  const paragraph = {
+    append(part) {
+      if (typeof part === "string") pending += part;
+      else {
+        flushText();
+        para.append(part);
+      }
+    },
+  };
+  const flush = () => { flushText(); list = null; para = null; };
   while (i < lines.length) {
     const line = lines[i];
     const fence = line.match(/^\s*(```|~~~)\s*([\w+-]*)/);
@@ -98,6 +114,7 @@ window.pluginMarkdown = function markdown(src, { literal = false } = {}) {
     }
     const li = line.match(/^\s*([-*+]|\d+[.)])\s+(.*)$/s);
     if (li) {
+      flushText();
       para = null;
       const ordered = /\d/.test(li[1]);
       if (!list || list.tagName !== (ordered ? "OL" : "UL")) { list = el(ordered ? "ol" : "ul"); root.append(list); }
@@ -121,11 +138,19 @@ window.pluginMarkdown = function markdown(src, { literal = false } = {}) {
     if (!line.trim()) { flush(); i++; continue; }
     if (list && /^\s{2,}\S/.test(line)) { const last = list.lastElementChild; last.append(" "); inline(line.trim(), last); i++; continue; }
     // a line of its own stays one where what was written is kept (literal)
-    if (!para) { para = el("p"); root.append(para); list = null; } else para.append(literal ? el("br") : " ");
-    inline(line.trim(), para);
-    if (!para.textContent.trim() && !para.children.length) { para.remove(); para = null; }
+    if (!para) {
+      para = el("p");
+      list = null;
+      inline(line.trim(), paragraph);
+      if (para.firstChild || pending.trim()) root.append(para);
+      else { pending = ""; para = null; }
+    } else {
+      paragraph.append(literal ? el("br") : " ");
+      inline(line.trim(), paragraph);
+    }
     i++;
   }
+  flushText();
   for (const p of root.querySelectorAll("p")) if (!p.textContent.trim()) p.remove();
   return root;
 };
