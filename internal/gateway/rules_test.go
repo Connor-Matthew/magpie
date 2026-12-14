@@ -336,6 +336,68 @@ func TestRuleImages(t *testing.T) {
 	}
 }
 
+func TestRuleImagesOfAFile(t *testing.T) {
+	for _, tc := range []struct {
+		media string
+		image bool
+	}{
+		{"image/png", true},
+		{"application/pdf", false},
+	} {
+		t.Run(tc.media, func(t *testing.T) {
+			s, a, b := ruled(t, provider.Rule{Use: "b/big", Images: true})
+			body := `{"model":"group/r","messages":[{"role":"user","content":[{"type":"file","file":{"file_data":"data:` + tc.media + `;base64,aGVsbG8="}}]}]}`
+			r := postProto(t, s, "/v1/chat/completions", body)
+			if r.Rule == nil || r.Rule.Images != tc.image || (r.Rule.N == 1) != tc.image || (b.n() == 1) != tc.image || a.n()+b.n() != 1 {
+				t.Fatalf("rule %+v, a %d b %d", r.Rule, a.n(), b.n())
+			}
+		})
+	}
+}
+
+// A screenshot returned by a tool still counts on the next turn.
+func TestRuleImagesOfAToolResult(t *testing.T) {
+	chatAsk := `{"model":"group/r","messages":[` +
+		`{"role":"user","content":"take a look"},` +
+		`{"role":"assistant","content":null,"tool_calls":[{"id":"c1","type":"function","function":{"name":"screenshot","arguments":"{}"}}]},` +
+		`{"role":"tool","tool_call_id":"c1","content":[{"type":"text","text":"the screen"},` +
+		`{"type":"image_url","image_url":{"url":"data:image/png;base64,aGVsbG8="}}]},` +
+		`{"role":"assistant","content":"a login page"},` +
+		`{"role":"user","content":"and the button?"}]}`
+	messagesAsk := `{"model":"group/r","max_tokens":16,"messages":[` +
+		`{"role":"user","content":"take a look"},` +
+		`{"role":"assistant","content":[{"type":"tool_use","id":"toolu_1","name":"screenshot","input":{}}]},` +
+		`{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1","content":[` +
+		`{"type":"text","text":"the screen"},` +
+		`{"type":"image","source":{"type":"base64","media_type":"image/png","data":"aGVsbG8="}}]}]},` +
+		`{"role":"assistant","content":[{"type":"text","text":"a login page"}]},` +
+		`{"role":"user","content":"and the button?"}]}`
+	responsesAsk := `{"model":"group/r","input":[` +
+		`{"type":"message","role":"user","content":[{"type":"input_text","text":"take a look"}]},` +
+		`{"type":"function_call","call_id":"c1","name":"screenshot","arguments":"{}"},` +
+		`{"type":"function_call_output","call_id":"c1","output":[{"type":"input_text","text":"the screen"},` +
+		`{"type":"input_image","image_url":"data:image/png;base64,aGVsbG8="}]},` +
+		`{"type":"message","role":"assistant","content":[{"type":"output_text","text":"a login page"}]},` +
+		`{"type":"message","role":"user","content":[{"type":"input_text","text":"and the button?"}]}]}`
+	for _, tc := range []struct{ name, path, body string }{
+		{"a Chat tool message", "/v1/chat/completions", chatAsk},
+		{"a Messages tool_result", "/v1/messages", messagesAsk},
+		{"a Responses function_call_output", "/v1/responses", responsesAsk},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, a, b := ruled(t, provider.Rule{Use: "b/big", Images: true})
+			noVision(t)
+			r := postProto(t, s, tc.path, tc.body)
+			if r.Rule == nil || r.Rule.N != 1 || !r.Rule.Images {
+				t.Fatalf("rule %+v", r.Rule)
+			}
+			if a.n() != 0 || b.n() != 1 {
+				t.Fatalf("a %d b %d", a.n(), b.n())
+			}
+		})
+	}
+}
+
 // Rules for reasoning and for agents.
 func TestRuleEffortAndAgent(t *testing.T) {
 	s, _, _ := ruled(t,

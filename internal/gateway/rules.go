@@ -321,8 +321,12 @@ func ruleFor(key string, g provider.Group, ms []provider.Member, req *Request, a
 	if provider.RulesRead(g.Rules, "last") {
 		q.Last = lastUserTexts(req)
 	}
+	// A screenshot can be an inline file or part of a tool result (#10133).
 	for _, m := range req.Messages {
-		if slices.ContainsFunc(m.Parts, func(p Part) bool { return p.Kind == Image }) {
+		if slices.ContainsFunc(m.Parts, func(p Part) bool {
+			return p.Kind == Image || len(p.Images) > 0 ||
+				p.Kind == File && p.Data != "" && strings.HasPrefix(strings.ToLower(p.MediaType), "image/")
+		}) {
 			q.Images = true
 			break
 		}
