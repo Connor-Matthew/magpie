@@ -1128,19 +1128,22 @@ func findPlugins(root, hint string) (*PluginProbe, error) {
 		if pol, _ := em["policy"].(map[string]any); plStr(pol["installation"]) == "NOT_AVAILABLE" {
 			continue // Codex doesn't offer it either
 		}
-		// Codex's plugin of a name Claude Code's marketplace lists too is
-		// its own plugin, with its own hooks: both are offered, Codex's as
-		// <name>-codex
-		if slices.ContainsFunc(p.Candidates, func(c PluginCandidate) bool { return c.Name == name }) {
-			name += "-codex"
-		}
 		// a local source is a folder of the repository's, as Claude Code's
 		// string source is
 		if src, _ := em["source"].(map[string]any); plStr(src["source"]) == "local" {
 			em = maps.Clone(em)
 			em["source"] = plStr(src["path"])
 		}
-		p.Candidates = append(p.Candidates, marketCandidate(root, "", name, em))
+		c := marketCandidate(root, "", name, em)
+		// One folder can carry both manifests. Only a distinct plugin needs
+		// the -codex suffix (#10160).
+		if slices.ContainsFunc(p.Candidates, func(x PluginCandidate) bool { return x.Name == name && samePluginTarget(x, c) }) {
+			continue
+		}
+		if slices.ContainsFunc(p.Candidates, func(x PluginCandidate) bool { return x.Name == name }) {
+			c.Name = name + "-codex"
+		}
+		p.Candidates = append(p.Candidates, c)
 	}
 	if len(p.Candidates) == 0 {
 		return nil, errors.New("the marketplace lists no plugins")
@@ -1218,6 +1221,15 @@ func candidateOf(pl *plLoaded, dir string, over map[string]any) PluginCandidate 
 	return PluginCandidate{Name: pl.name, Description: pl.description, Version: pl.version,
 		Skills: len(pl.skills), MCP: len(pl.servers), Hooks: len(pl.hooks), Subagents: len(pl.agents), Extensions: len(pl.extensions),
 		Commands: len(pl.commands), Left: pl.left, dir: dir, over: over}
+}
+
+func samePluginTarget(a, b PluginCandidate) bool {
+	if a.Remote || b.Remote {
+		return a.src != nil && b.src != nil && *a.src == *b.src &&
+			filepath.Clean(a.path) == filepath.Clean(b.path)
+	}
+	// inside already cleaned both paths. An invalid source has no directory.
+	return a.dir != "" && a.dir == b.dir
 }
 
 var pluginProbes = struct {

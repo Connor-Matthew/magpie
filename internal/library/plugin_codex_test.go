@@ -239,3 +239,86 @@ func TestPluginCodexMarketplace(t *testing.T) {
 		t.Fatalf("solo: %v %+v", err, p)
 	}
 }
+
+// A repository whose Claude Code marketplace and Codex marketplace list a
+// plugin by one name: the entries are one plugin when they name the same
+// folder, or the same repository and the folder in it, and offered once;
+// different targets stay apart, Codex's as <name>-codex. An entry whose
+// source resolves to no target is never another entry's, empty ones
+// included.
+func TestPluginMarketplaceSameTargetOnce(t *testing.T) {
+	sandbox(t)
+	// wantSkills is what the first candidate counts: 0 for a plugin
+	// fetched when it is installed, whose parts aren't counted.
+	cases := []struct {
+		name       string
+		claude     string
+		codex      string
+		want       []string
+		wantSkills int
+	}{
+		{
+			name:       "same folder",
+			claude:     `{"name":"kit","source":"./plugins/kit"}`,
+			codex:      `{"name":"kit","source":{"source":"local","path":"./plugins/kit"}}`,
+			want:       []string{"kit"},
+			wantSkills: 1,
+		},
+		{
+			name:   "same repository and folder",
+			claude: `{"name":"kit","source":{"source":"github","repo":"o/r","path":"./plugins/kit/"}}`,
+			codex:  `{"name":"kit","source":{"source":"github","repo":"o/r","path":"plugins/kit"}}`,
+			want:   []string{"kit"},
+		},
+		{
+			name:       "different folders",
+			claude:     `{"name":"kit","source":"./plugins/kit"}`,
+			codex:      `{"name":"kit","source":{"source":"local","path":"./plugins/kit-codex"}}`,
+			want:       []string{"kit", "kit-codex"},
+			wantSkills: 1,
+		},
+		{
+			name:   "different repository folders",
+			claude: `{"name":"kit","source":{"source":"github","repo":"o/r","path":"plugins/kit"}}`,
+			codex:  `{"name":"kit","source":{"source":"github","repo":"o/r","path":"plugins/kit-codex"}}`,
+			want:   []string{"kit", "kit-codex"},
+		},
+		{
+			name:   "both sources resolve to nothing",
+			claude: `{"name":"kit","source":"../kit"}`,
+			codex:  `{"name":"kit","source":{"source":"local","path":"../kit"}}`,
+			want:   []string{"kit", "kit-codex"},
+		},
+		{
+			name:   "one source resolves to nothing",
+			claude: `{"name":"kit","source":"../kit"}`,
+			codex:  `{"name":"kit","source":{"source":"local","path":"./plugins/kit"}}`,
+			want:   []string{"kit", "kit-codex"},
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			repo := t.TempDir()
+			write(t, filepath.Join(repo, ".claude-plugin/marketplace.json"), `{"name":"m","plugins":[`+c.claude+`]}`)
+			write(t, filepath.Join(repo, ".agents/plugins/marketplace.json"), `{"name":"m","plugins":[`+c.codex+`]}`)
+			write(t, filepath.Join(repo, "plugins/kit/.claude-plugin/plugin.json"), `{"name":"kit"}`)
+			write(t, filepath.Join(repo, "plugins/kit/skills/one/SKILL.md"), "---\nname: one\ndescription: one\n---\none\n")
+			write(t, filepath.Join(repo, "plugins/kit-codex/.codex-plugin/plugin.json"), `{"name":"kit"}`)
+
+			p, err := ProbePlugins(repo)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var names []string
+			for _, x := range p.Candidates {
+				names = append(names, x.Name)
+			}
+			if strings.Join(names, ",") != strings.Join(c.want, ",") {
+				t.Fatalf("candidates: %v, want %v", names, c.want)
+			}
+			if got := p.Candidates[0].Skills; got != c.wantSkills {
+				t.Errorf("%s has %d skills, want %d", names[0], got, c.wantSkills)
+			}
+		})
+	}
+}
