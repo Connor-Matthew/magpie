@@ -1,6 +1,5 @@
 // Run with Node's test runner and Playwright on the module path; see README.md.
-// #3099: opening the Library (its nav clicked, while on it too, or coming
-// back from another page) read the library and drew the whole page again,
+// #3099: returning to the Library from another page used to draw it again,
 // changed or not. The rows were replaced under the reader's pointer, so a
 // hover's trash button went away mid-click, and library-row-remove's click
 // found a row that was gone by the time it was measured. Opening it now
@@ -30,7 +29,12 @@ function server(lang, state) {
     const json = (data) => route.fulfill({ json: data });
     if (url.pathname === "/boot.js") return route.fulfill({ contentType: "text/javascript", body: `window.bootPrefs = {lang:"${lang}",theme:"light",web:true};` });
     if (url.pathname === "/wails/runtime.js") return route.fulfill({ contentType: "text/javascript", body: "export const Window = {};" });
-    if (url.pathname === "/api/state") return json({ agents: [], profiles: [], settings: { lang, theme: "light" } });
+    if (url.pathname === "/api/state") return json({ agents: [], profiles: [], settings: { lang, theme: "light", agentsHidden: state.hidden } });
+    if (url.pathname === "/api/agents/arrange") {
+      const b = req.postDataJSON();
+      state.hidden = b.hidden;
+      return json({ agentOrder: b.order, agentsHidden: b.hidden, agentsShown: b.shown });
+    }
     if (url.pathname === "/api/library") {
       if (!url.searchParams.has("glance")) state.reads++;
       return json(lib(state));
@@ -55,7 +59,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
     t.after(() => browser.close());
     for (const width of [1100, 420]) for (const lang of ["en", "zh"]) {
       await t.test(`${lang} at ${width}px`, async () => {
-        const state = { servers: [sv("exa", "https://mcp.exa.ai/mcp", ["claude"])], reads: 0 };
+        const state = { servers: [sv("exa", "https://mcp.exa.ai/mcp", ["claude"])], reads: 0, hidden: [] };
         const errors = [];
         const ctx = await browser.newContext({ viewport: { width, height: 900 }, reducedMotion: "reduce" });
         await ctx.addInitScript(() => { try { localStorage.setItem("magpie.libTab", "mcp"); } catch {} });
@@ -81,16 +85,31 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         await opened(1);
         await page.evaluate(() => { document.querySelector("#view-library .lib-server").dataset.kept = "1"; });
 
-        // its nav clicked while on it: read again, the same rows
+        // On wide screens clicking the current tab folds its menu. Leave first.
+        const agents = page.locator('button[data-view="agents"]');
+        await agents.click();
         await nav.click();
         await opened(2);
         assert.equal(await srow("exa").getAttribute("data-kept"), "1", "the row was drawn over again, nothing changed");
 
         // a server added meanwhile: it shows on the next opening
+        await agents.click();
         state.servers = [...state.servers, sv("context7", "https://mcp.context7.com/mcp", [])];
         await nav.click();
         await srow("context7").waitFor();
         assert.equal(await srow("exa").count(), 1);
+
+        // an agent hidden on the Agents tab (#10140): the library itself is
+        // the same, and opening it again draws it for the agents it lists now
+        await srow("exa").evaluate((row) => { row.dataset.kept = "1"; });
+        assert.equal(await srow("exa").locator('.lib-ag[data-agent="codex"]').count(), 1);
+        await agents.click();
+        await page.evaluate(() => saveArrangement([], ["codex"], []));
+        const before = state.reads;
+        await nav.click();
+        await opened(before + 1);
+        assert.equal(await srow("exa").getAttribute("data-kept"), null, "the row was not drawn again for the agent hidden on the Agents tab");
+        assert.equal(await srow("exa").locator('.lib-ag[data-agent="codex"]').count(), 0, "the hidden agent is still listed");
         assert.deepEqual(errors, []);
         await ctx.close();
       });

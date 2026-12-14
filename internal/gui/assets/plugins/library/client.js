@@ -63,6 +63,7 @@ magpie.plugin("library", (ctx) => {
   const partAt = {};     // when each key was last set by a part of the page
   let tab = "instructions";
   let shown = "";        // the tab the page last drew, which fades in only when it changes
+  let drawnAgents = "";  // the agents it last drew for (agentsNow), which an opening compares
   let fits = [];         // textareas to fit before the page is painted
   let tabPicked = false; // the reader picked the tab, here or before: with no agent the page opens on MCP otherwise
   try { const was = localStorage.getItem("magpie.libTab"); if (was) { tab = was; tabPicked = true; } } catch {}
@@ -136,6 +137,12 @@ magpie.plugin("library", (ctx) => {
   const SHARED_DIR = "~/.agents/skills";
   const sharedDir = (s) => lib?.home?.includes("\\") && typeof s === "string" && s.includes(SHARED_DIR) ? s.replaceAll(SHARED_DIR, "~\\.agents\\skills") : s;
   const t = (s, vars) => sharedDir(globalThis.t(s, vars));
+  // What the agents the page draws for are named by: app.js's libKey, those
+  // hidden on the Agents page and those chosen there. The local libKey further
+  // down (a shared rule's or set's) shadows that global in here, so it is read
+  // off the window. Saved at each render, an opening draws the page again when
+  // the agents changed, though /api/library answered the same (#10140).
+  const agentsNow = () => globalThis.libKey?.() ?? "";
   const agentOf = (id) => lib.agents.find((a) => a.id === id);
   const nameOf = (id) => agentOf(id)?.name || id;
   // An agent with no MCP of its own (Pi) reads its servers through an
@@ -1026,12 +1033,15 @@ magpie.plugin("library", (ctx) => {
       }
       const was = lib && seen(lib);
       take(v);
+      // the library as it was drawn: the same answer, drawn for the same
+      // agents (those hidden and those chosen may have changed meanwhile)
+      const same = seen(lib) === was && agentsNow() === drawnAgents;
       if (glanced && tab !== "skills") return;
-      if ((quiet === true || glanced) && seen(lib) === was) return;
+      if ((quiet === true || glanced) && same) return;
       // opening the page (its nav clicked, while on it too) draws it again
       // only for a change, or for RTK's tab, which is asked again: a page
       // drawn over again replaced the row under the reader's pointer (#3099)
-      if (quiet === "open" && seen(lib) === was && tab !== "rtk" && tab !== "bili" && tab !== "ctxmode" && page.querySelector(":scope > .lib-body")) return;
+      if (quiet === "open" && same && tab !== "rtk" && tab !== "bili" && tab !== "ctxmode" && page.querySelector(":scope > .lib-body")) return;
       rtk = null; // asked again when its tab is drawn: an agent may have been installed since
       bili = null;
       cmode = null;
@@ -1597,6 +1607,7 @@ magpie.plugin("library", (ctx) => {
 
   function render() {
     if (!lib) return;
+    drawnAgents = agentsNow();
     const top = page.scrollTop;
     // a pick list (Find skills', a subagent's or a plugin's) where the
     // reader scrolled it: drawn anew it started at its top on each Select
