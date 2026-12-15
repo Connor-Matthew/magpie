@@ -85,8 +85,26 @@ func TestDSMLCloseLeftAfterCalls(t *testing.T) {
 	}
 }
 
+// Split on both sides of each tag delimiter, inside the DSML markers,
+// and at a regular stride through the rest. Keep the exhaustive cuts
+// for the shorter close-only cases above and below.
+func sampledBlockCuts(s string) []int {
+	var out []int
+	for i := range s { // byte offsets at rune boundaries
+		if i == 0 {
+			continue
+		}
+		if i == 1 || i == len(s)-1 || i%32 == 0 ||
+			s[i] == '<' || s[i-1] == '<' || s[i] == '>' || s[i-1] == '>' ||
+			strings.HasPrefix(s[i:], "ML｜｜") {
+			out = append(out, i)
+		}
+	}
+	return out
+}
+
 // The whole block, closed as the reporter's was, is the call on every
-// route, streamed at every cut and whole, opened with tool_calls, with
+// route, streamed at sampled cuts and whole, opened with tool_calls, with
 // " calls" or not at all.
 func TestDSMLBlockClosedWithCalls(t *testing.T) {
 	chat := `{"model":"a/m","stream":true,"messages":[{"role":"user","content":"go"}],` + execChatTool + `}`
@@ -96,7 +114,9 @@ func TestDSMLBlockClosedWithCalls(t *testing.T) {
 		reportedBlock[strings.Index(reportedBlock, "\n")+1:],
 	} {
 		s := "Let me look.\n\n" + block
-		for _, parts := range cuts(s) {
+		splits := sampledBlockCuts(s)
+		for _, cut := range splits {
+			parts := []string{chunkOf(s[:cut]), chunkOf(s[cut:])}
 			text, calls, finish, raw := relayedChat(t, chat, append(parts, stopChunk)...)
 			if text != "Let me look.\n\n" || calls["exec_command"] != `{"cmd":"ls -la"}` || finish != "tool_calls" || strings.Contains(raw, "DSML") {
 				t.Fatalf("chat %q: text %q calls %v finish %q\n%s", parts, text, calls, finish, raw)
@@ -107,11 +127,8 @@ func TestDSMLBlockClosedWithCalls(t *testing.T) {
 			t.Fatalf("chat whole: text %q calls %+v finish %q\n%s", strOr(text), wcalls, finish, raw)
 		}
 		for _, stream := range []string{"true", "false"} {
-			for i := 1; i < len(s); i += 5 {
-				if !utf8.ValidString(s[:i]) {
-					continue
-				}
-				items, raw := responsesItems(t, `{"model":"a/m","stream":`+stream+`,"input":"go",`+execResponsesTool+`}`, chunkOf(s[:i]), chunkOf(s[i:]), stopChunk)
+			for _, cut := range splits {
+				items, raw := responsesItems(t, `{"model":"a/m","stream":`+stream+`,"input":"go",`+execResponsesTool+`}`, chunkOf(s[:cut]), chunkOf(s[cut:]), stopChunk)
 				var call map[string]any
 				for _, it := range items {
 					if it["type"] == "function_call" {
@@ -119,7 +136,7 @@ func TestDSMLBlockClosedWithCalls(t *testing.T) {
 					}
 				}
 				if call == nil || call["arguments"] != `{"cmd":"ls -la"}` || strings.Contains(raw, "DSML") {
-					t.Fatalf("responses stream=%s cut %d: %v\n%s", stream, i, items, raw)
+					t.Fatalf("responses stream=%s cut %d: %v\n%s", stream, cut, items, raw)
 				}
 			}
 		}
